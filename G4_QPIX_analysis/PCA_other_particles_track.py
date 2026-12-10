@@ -733,6 +733,10 @@ def analyze_tracks(particles, g4_steps, containment_quantile, displays_per_parti
 def write_outputs(summary, skipped, first_records, highest_heaps, inventory, args):
     """Write per-particle, display, no-data, and combined output hierarchies."""
     event_set_dir = Path(args.output_event_set_dir).expanduser().resolve()
+    # Collect every CSV summary in the same event-set summaries folder used by
+    # PCA_kaon_track.py; particle-specific filenames distinguish these tables.
+    summaries_dir = event_set_dir / "summaries"
+    summaries_dir.mkdir(parents=True, exist_ok=True)
     other_root = event_set_dir / "other_particles"
     display_root = other_root / "event_displays"
     combined_root = event_set_dir / "combined"
@@ -753,7 +757,7 @@ def write_outputs(summary, skipped, first_records, highest_heaps, inventory, arg
                 f"No {info['label']} tracks had at least three positive-energy, nonzero-length G4 steps.\n"
             )
             continue
-        category_summary.to_csv(category_dir / f"pca_track_summary_{category}.csv", index=False)
+        category_summary.to_csv(summaries_dir / f"pca_track_summary_{category}.csv", index=False)
         write_category_summary(
             category_summary,
             category,
@@ -792,7 +796,7 @@ def write_outputs(summary, skipped, first_records, highest_heaps, inventory, arg
         "\n".join(f"{reason}: {count}" for reason, count in skipped.most_common()) + "\n"
     )
 
-    summary.to_csv(combined_root / "pca_track_summary_combined.csv", index=False)
+    summary.to_csv(summaries_dir / "pca_track_summary_combined.csv", index=False)
     plot_combined(summary, combined_root, box_3d=args.box_3d)
     counts = summary.groupby(["particle_type", "particle_label"]).size()
     combined_lines = [
@@ -819,7 +823,7 @@ def write_outputs(summary, skipped, first_records, highest_heaps, inventory, arg
         summary["particle_type"].isin(["primary_k_plus", "electron_showers"])
     ].copy()
     kaon_electron_summary.to_csv(
-        kaon_electron_shower_root / "pca_track_summary_kaon_electron_showers.csv",
+        summaries_dir / "pca_track_summary_kaon_electron_showers.csv",
         index=False,
     )
     plot_combined(kaon_electron_summary, kaon_electron_shower_root, box_3d=args.box_3d)

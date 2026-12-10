@@ -24,6 +24,21 @@ DEFAULT_ENDPOINT_MAX_CM = 1.0
 DEFAULT_KAON_ZOOM_X_MAX_CM = 10.0
 DEFAULT_ALL_PARTICLES_ZOOM_X_MAX_CM = 40.0
 KAON_PDG = 321
+COMP_BIN_WIDTH_CM = 0.05
+
+# Combine the two charge signs for the muon and pion legend entries.
+COMP_PARTICLES = (
+    ("Muon", (-13, 13), "tab:green"),
+    ("K+", (321,), "tab:purple"),
+    ("Pion", (-211, 211), "tab:brown"),
+    ("Proton", (2212,), "tab:pink"),
+)
+COMP_THEORY = {
+    "K": ("K+", (0, (6, 2))),
+    "p": ("Proton", (0, (10, 3))),
+    "mu": ("Muon", (0, (2, 2))),
+    "pi": ("Pion", (0, (6, 2, 2, 2))),
+}
 
 THEORY_PARTICLES = {
     "K": {"mass_MeV": 493.677, "pdgs": (321, -321)},
@@ -51,8 +66,8 @@ PDG_LABELS = {
 def find_g4_output(input_path):
     path = Path(input_path).expanduser()
     if path.is_file():
-        if path.name.lower() != "g4_output.txt":
-            raise FileNotFoundError(f"Input file is not named g4_output.txt: {path}")
+        if path.name.lower() != "g4_output.txt" and path.suffix.lower() != ".root":
+            raise FileNotFoundError(f"Expected g4_output.txt or a Geant4 ROOT file: {path}")
         return path
 
     g4_output = path / "g4_output.txt"
@@ -70,6 +85,41 @@ def find_g4_output(input_path):
     )
 
 
+def read_root_hits(g4_path):
+    """Read the ROOT hit branches into the same columns as g4_output.txt."""
+    import awkward as ak
+    import uproot
+
+    # The ROOT branches use the same coordinates, times, and energy as the text export.
+    branches = {
+        "xi": "hit_start_x", "xf": "hit_end_x",
+        "yi": "hit_start_y", "yf": "hit_end_y",
+        "zi": "hit_start_z", "zf": "hit_end_z",
+        "ti": "hit_start_t", "E": "hit_energy_deposit",
+        "ParticleID": "hit_track_id",
+    }
+    with uproot.open(g4_path) as source:
+        events = source["event_tree"].arrays(
+            ["event", "particle_track_id", "particle_pdg_code", *branches.values()]
+        )
+    hit_ids = events["hit_track_id"]
+    event_ids, _ = ak.broadcast_arrays(events["event"], hit_ids)
+    hits = pd.DataFrame({
+        "event": ak.to_numpy(ak.flatten(event_ids)),
+        **{name: ak.to_numpy(ak.flatten(events[branch])) for name, branch in branches.items()},
+    })
+    # Track IDs are only unique within an event. Join on both keys to recover PDG.
+    particle_events, track_ids = ak.broadcast_arrays(
+        events["event"], events["particle_track_id"]
+    )
+    particles = pd.DataFrame({
+        "event": ak.to_numpy(ak.flatten(particle_events)),
+        "ParticleID": ak.to_numpy(ak.flatten(track_ids)),
+        "PDG": ak.to_numpy(ak.flatten(events["particle_pdg_code"])),
+    })
+    return hits.merge(particles, on=["event", "ParticleID"], how="left", validate="many_to_one")
+
+
 def read_g4_hits(g4_path):
     required_columns = [
         "xi",
@@ -84,9 +134,12 @@ def read_g4_hits(g4_path):
         "PDG",
     ]
     event_columns = ["event", "events"]
-    df = pd.read_csv(
-        g4_path, usecols=lambda column: column in required_columns + event_columns
-    )
+    if g4_path.suffix.lower() == ".root":
+        df = read_root_hits(g4_path)
+    else:
+        df = pd.read_csv(
+            g4_path, usecols=lambda column: column in required_columns + event_columns
+        )
     if "event" not in df.columns and "events" in df.columns:
         df = df.rename(columns={"events": "event"})
     required_columns = ["event"] + required_columns
@@ -338,13 +391,14 @@ def plot_all_particles(
     y_max=None,
     log_y=True,
     theory_lines=False,
+    comp=False,
 ):
     pdg_counts = binned["PDG"].value_counts()
     top_pdgs = list(pdg_counts.head(10).index)
 
     fig, ax = plt.subplots(figsize=(10, 7))
     other = binned[~binned["PDG"].isin(top_pdgs)]
-    if not other.empty:
+    if not comp and not other.empty:
         ax.scatter(
             other["residual_range_cm"],
             other["dEdx_MeV_per_cm"],
@@ -357,14 +411,14 @@ def plot_all_particles(
         )
 
     cmap = plt.get_cmap("tab10")
-    pdg_colors = {}
-    for index, pdg in enumerate(top_pdgs):
-        group = binned[binned["PDG"] == pdg]
-        # Keep charged-kaon data purple in every binning comparison. Without
-        # this explicit assignment, changing bin width changes species counts,
-        # which can reorder the automatic palette and make comparisons harder.
-        color = "tab:purple" if abs(int(pdg)) == KAON_PDG else cmap(index % 10)
-        pdg_colors[int(pdg)] = color
+    series = COMP_PARTICLES if comp else [
+        (pdg_label(pdg), (pdg,), "tab:purple" if abs(int(pdg)) == KAON_PDG else cmap(index % 10))
+        for index, pdg in enumerate(top_pdgs)
+    ]
+    for label, pdgs, color in series:
+        group = binned[binned["PDG"].isin(pdgs)]
+        if group.empty:
+            continue
         ax.scatter(
             group["residual_range_cm"],
             group["dEdx_MeV_per_cm"],
@@ -372,7 +426,7 @@ def plot_all_particles(
             alpha=0.35,
             linewidths=0,
             color=color,
-            label=f"{pdg_label(pdg)} ({len(group)})",
+            label=label if comp else f"{label} ({len(group)})",
             rasterized=True,
         )
 
@@ -381,6 +435,9 @@ def plot_all_particles(
         if theory_max_range is None:
             theory_max_range = max(float(binned["residual_range_cm"].max()), 1.0)
         for label, config in THEORY_PARTICLES.items():
+            if comp and label not in COMP_THEORY:
+                continue
+            name, dash = COMP_THEORY[label] if comp else ("", "--")
             theory_range, theory_dedx = bethe_bloch_lar(
                 config["mass_MeV"], theory_max_range
             )
@@ -389,8 +446,8 @@ def plot_all_particles(
                 theory_dedx,
                 color="black",
                 linewidth=1.8,
-                linestyle="--",
-                label="_nolegend_",
+                linestyle=dash,
+                label=f"Bethe-Bloch: {name}" if comp else "_nolegend_",
             )
 
     if y_min is not None or y_max is not None:
@@ -409,28 +466,35 @@ def plot_all_particles(
         ax.set_xlim(left=0.0)
     else:
         ax.set_xlim(left=0.0, right=x_max_cm)
-    ax.set_xlabel("Residual range [cm]")
-    ax.set_ylabel("dE/dx [MeV/cm]")
-    ax.set_title(f"All G4 particles dE/dx vs residual range ({number_events} events)")
-    ax.text(
-        0.98,
-        0.96,
-        "\n".join(
-            [
-                binning_label,
-                *([f"x max: {x_max_cm:g} cm"] if x_max_cm is not None else []),
-                *([f"y max: {y_max:g} MeV/cm"] if y_max is not None else []),
-                f"Segments: {len(binned)}",
-                f"PDG species: {binned['PDG'].nunique()}",
-            ]
-        ),
-        transform=ax.transAxes,
-        ha="right",
-        va="top",
-        bbox={"facecolor": "white", "alpha": 0.86, "edgecolor": "0.6"},
-    )
+    ax.set_xlabel("Residual range [cm]", fontsize=16 if comp else None)
+    ax.set_ylabel("dE/dx [MeV/cm]", fontsize=16 if comp else None)
+    if comp:
+        ax.set_title(f"dE/dx vs residual range ({number_events} events)")
+    else:
+        ax.set_title(f"All G4 particles dE/dx vs residual range ({number_events} events)")
+        ax.text(
+            0.98,
+            0.96,
+            "\n".join(
+                [
+                    binning_label,
+                    *([f"x max: {x_max_cm:g} cm"] if x_max_cm is not None else []),
+                    *([f"y max: {y_max:g} MeV/cm"] if y_max is not None else []),
+                    f"Segments: {len(binned)}",
+                    f"PDG species: {binned['PDG'].nunique()}",
+                ]
+            ),
+            transform=ax.transAxes,
+            ha="right",
+            va="top",
+            bbox={"facecolor": "white", "alpha": 0.86, "edgecolor": "0.6"},
+        )
     ax.grid(True, alpha=0.25)
-    legend = ax.legend(loc="upper right", bbox_to_anchor=(0.98, 0.78), framealpha=0.9)
+    legend = ax.legend(
+        loc="upper right", bbox_to_anchor=(0.98, 0.98 if comp else 0.78),
+        framealpha=0.9, markerscale=2.4 if comp else 1.0, handlelength=3.5 if comp else 2.0,
+        fontsize=11 if comp else None,
+    )
     for handle in legend.legend_handles:
         handle.set_alpha(1.0)
     fig.tight_layout()
@@ -544,8 +608,9 @@ def main():
     )
     parser.add_argument(
         "input_path",
-        help="Generated event folder, or the g4_output.txt file itself.",
+        help="Generated event folder, g4_output.txt, or a Geant4 ROOT file.",
     )
+    parser.add_argument("--comp", action="store_true", help="Save the fixed 0.05 cm exam plot.")
     parser.add_argument(
         "--binning",
         choices=("hybrid", "fixed"),
@@ -575,6 +640,21 @@ def main():
     g4_path = find_g4_output(args.input_path)
     g4_hits = read_g4_hits(g4_path)
     number_events = event_count_from_last_row(g4_hits)
+    # Exam output reproduces the reference binning and axes regardless of other options.
+    if args.comp:
+        binned, _ = make_binned_dedx(g4_hits, COMP_BIN_WIDTH_CM, binning="fixed")
+        comp_dir = SCRIPT_DIR / "dEdx" / f"kaon_decay_{number_events}_events" / "comp_plots"
+        comp_dir.mkdir(parents=True, exist_ok=True)
+        output_path = comp_dir / (
+            f"all_particles_dEdx_vs_residual_range_xmax10cm_ymax40MeVcm"
+            f"_fixed_0p05cm_{number_events}_events_comp.png"
+        )
+        plot_all_particles(
+            binned, output_path, number_events, "",
+            x_max_cm=10.0, y_min=0.0, y_max=40.0, log_y=False, theory_lines=True, comp=True,
+        )
+        print(f"Saved exam plot: {output_path}")
+        return
     binned, diagnostics = make_binned_dedx(
         g4_hits,
         args.bin_width_cm,

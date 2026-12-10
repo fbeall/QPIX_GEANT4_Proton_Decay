@@ -805,11 +805,15 @@ def run_analysis(args):
     # an explicit --output-dir supplied by the caller.
     default_output = DEFAULT_3D_OUTPUT_DIR if args.box_3d else DEFAULT_OUTPUT_DIR
     output_dir = Path(args.output_dir or default_output).expanduser().resolve()
+    # Save CSV summaries in the event-set summaries folder (including the
+    # existing PCA_3dbox/kaon_decay_1000_events/summaries directory for 3D runs).
+    summaries_dir = output_dir / "summaries"
     event_display_dir = output_dir / "event_displays"
     high_outside_display_dir = output_dir / "highest_outside_energy_event_displays"
 
     # Create the requested output directories if they do not already exist.
     output_dir.mkdir(parents=True, exist_ok=True)
+    summaries_dir.mkdir(parents=True, exist_ok=True)
     event_display_dir.mkdir(parents=True, exist_ok=True)
     high_outside_display_dir.mkdir(parents=True, exist_ok=True)
 
@@ -890,7 +894,7 @@ def run_analysis(args):
         raise RuntimeError("No primary K+ tracks were successfully analyzed.")
 
     summary = pd.DataFrame(rows).sort_values(["event", "track_id"]).reset_index(drop=True)
-    summary_path = output_dir / "kaon_pca_track_summary.csv"
+    summary_path = summaries_dir / "kaon_pca_track_summary.csv"
     summary.to_csv(summary_path, index=False)
 
     # Sort all successful tracks by outside-energy percentage and save a second

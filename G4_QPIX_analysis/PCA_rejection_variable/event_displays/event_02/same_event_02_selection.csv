@@ -1,0 +1,3 @@
+panel,decision,event,object_id,object_type,scenario,lambda_1_cm2,lambda_2_cm2,lambda_3_cm2,R_T,log10_R_T,n_points,deposited_energy_MeV,split,R_T_threshold,target_train_kaon_efficiency,n_depositing_tracks
+left,accepted,169,2,primary_k_plus,nominal_truth,83.71117304981841,0.05374893796645629,0.0017749802868369051,0.0006632796582631765,-3.1783033216214496,62,166.74093139545784,validation,0.0023459851889017845,0.95,1
+right,rejected,169,105,electron_shower,nominal_truth,30.762123074500945,1.0515373877915684,0.21594409523990019,0.04120266601761624,-1.3850746820426012,67,4.32835345589348,validation,0.0023459851889017845,0.95,16
