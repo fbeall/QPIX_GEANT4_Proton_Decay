@@ -1,0 +1,17 @@
+# Draw the active liquid-argon volume of the test stand.
+/geometry/detector_configuration TS
+/run/numberOfThreads 1
+/run/initialize
+
+/vis/open RayTracer 1200x900
+/vis/viewer/set/autoRefresh false
+/vis/geometry/set/colour detector.logical 0 0.20 0.55 0.80 1
+/vis/viewer/set/background 1 1 1
+# The slide figure places the 10 cm z direction upright.
+/vis/viewer/set/viewpointVector 2 1.5 1.15
+/vis/viewer/set/lightsMove object
+/vis/viewer/set/lightsVector 0.45 0.9 0.15
+/vis/viewer/set/projection perspective 2 deg
+/vis/viewer/zoom 0.75
+/vis/drawVolume detector.physical
+/vis/viewer/refresh
